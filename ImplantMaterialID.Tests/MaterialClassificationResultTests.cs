@@ -5,46 +5,47 @@ namespace ImplantMaterialID.Tests
 {
     public class MaterialClassificationResultTests
     {
-        private static MaterialClassificationResult Result(bool agree, LikelyMaterial final, params string[] warnings)
+        private static MaterialClassificationResult Make(LikelyMaterial material, params string[] warnings)
         {
-            var r = new MaterialClassificationResult { ClassifiersAgree = agree, FinalMaterial = final };
+            var r = new MaterialClassificationResult { Material = material };
             r.Warnings.AddRange(warnings);
             return r;
         }
 
         [Fact]
-        public void AgreeWithoutWarnings_IsHighConfidence()
+        public void MaterialWithoutWarnings_IsHighConfidence()
         {
-            var r = Result(true, LikelyMaterial.Titanium);
+            var r = Make(LikelyMaterial.Titanium);
 
             Assert.Equal(ResultConfidence.High, r.Confidence);
             Assert.False(r.HasWarnings);
             Assert.Equal("Titanium", r.Headline);
-            Assert.Equal("Both checks agree", r.ConfidenceLabel);
-            Assert.Contains("titanium", r.Explanation);
+            Assert.Equal("Clear result", r.ConfidenceLabel);
+            Assert.Contains("clearly on the titanium side", r.Explanation);
         }
 
         [Fact]
-        public void AgreeWithWarnings_IsReviewRecommended()
+        public void MaterialWithWarnings_IsReviewRecommended()
         {
-            var r = Result(true, LikelyMaterial.StainlessSteel, "small contour");
+            var r = Make(LikelyMaterial.StainlessSteel, "grey zone");
 
             Assert.Equal(ResultConfidence.ReviewRecommended, r.Confidence);
             Assert.True(r.HasWarnings);
             Assert.Equal("Stainless steel", r.Headline);
-            Assert.Equal("Both checks agree - result flagged", r.ConfidenceLabel);
-            Assert.Contains("stainless steel", r.Explanation);
+            Assert.Equal("Result flagged", r.ConfidenceLabel);
+            Assert.Contains("points to stainless steel", r.Explanation);
         }
 
         [Fact]
-        public void Disagree_IsInconclusiveRegardlessOfWarnings()
+        public void Indeterminate_IsInconclusiveRegardlessOfWarnings()
         {
-            var r = Result(false, LikelyMaterial.Indeterminate);
-
-            Assert.Equal(ResultConfidence.Inconclusive, r.Confidence);
-            Assert.Equal("Unable to determine", r.Headline);
-            Assert.Equal("The two checks disagree", r.ConfidenceLabel);
-            Assert.Contains("different answers", r.Explanation);
+            foreach (var r in new[] { Make(LikelyMaterial.Indeterminate), Make(LikelyMaterial.Indeterminate, "outside range") })
+            {
+                Assert.Equal(ResultConfidence.Inconclusive, r.Confidence);
+                Assert.Equal("Unable to determine", r.Headline);
+                Assert.Equal("Outside the range of either metal", r.ConfidenceLabel);
+                Assert.Contains("outside the range measured for both", r.Explanation);
+            }
         }
 
         [Theory]
@@ -56,17 +57,15 @@ namespace ImplantMaterialID.Tests
             Assert.Equal(expected, MaterialClassificationResult.Display(material));
         }
 
-        [Fact]
-        public void VerdictTexts_UseDisplayNames()
+        [Theory]
+        [InlineData(13000, 12000, "Stainless steel")]
+        [InlineData(12000, 12000, "Titanium")]
+        [InlineData(9000, 12000, "Titanium")]
+        public void SideOfCutoffText_FollowsTheCutoff(double metric, double cutoff, string expected)
         {
-            var r = new MaterialClassificationResult
-            {
-                GlobalVerdict = LikelyMaterial.StainlessSteel,
-                MatchedVerdict = LikelyMaterial.Titanium,
-            };
+            var r = new MaterialClassificationResult { MetricHu = metric, CutoffHu = cutoff };
 
-            Assert.Equal("Stainless steel", r.GlobalVerdictText);
-            Assert.Equal("Titanium", r.MatchedVerdictText);
+            Assert.Equal(expected, r.SideOfCutoffText);
         }
     }
 }

@@ -98,7 +98,6 @@ namespace ImplantMaterialID.Services
 
             return new StructureStatistics
             {
-                P70Hu = Percentile.Linear(huValues, 0.70),
                 P80Hu = Percentile.Linear(huValues, 0.80),
                 P90Hu = Percentile.Linear(huValues, 0.90),
                 VoxelCount = huValues.Count,

@@ -44,11 +44,10 @@ namespace ImplantMaterialID.Services
             await Task.Delay(800); // the real voxel loop is the slow step - simulate that here too
 
             // Canned numbers from the 10 mm titanium rod, 1.073 mm pixels, 1500 HU threshold row
-            // of the phantom CSV - enter diameter 10 and threshold 1500 to exercise the
-            // "Titanium, both classifiers agree" path end-to-end.
+            // of the phantom CSV - enter diameter 10 to exercise the "Titanium, clear result"
+            // path end-to-end.
             return new StructureStatistics
             {
-                P70Hu = 8235,
                 P80Hu = 8402,
                 P90Hu = 8650,
                 VoxelCount = 296,

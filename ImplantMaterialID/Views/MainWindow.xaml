@@ -111,8 +111,6 @@
                 <RowDefinition Height="Auto"/>
                 <RowDefinition Height="Auto"/>
                 <RowDefinition Height="Auto"/>
-                <RowDefinition Height="Auto"/>
-                <RowDefinition Height="Auto"/>
             </Grid.RowDefinitions>
 
             <Label Grid.Row="0" Grid.Column="0" Content="1. Patient ID"/>
@@ -134,10 +132,6 @@
             <TextBlock Grid.Row="4" Grid.Column="1" Grid.ColumnSpan="2" Style="{StaticResource Hint}"
                        Text="4-16 mm"/>
 
-            <Label Grid.Row="5" Grid.Column="0" Content="5. Contouring threshold (HU)"/>
-            <TextBox Grid.Row="5" Grid.Column="1" Grid.ColumnSpan="2" Text="{Binding ThresholdHuText, UpdateSourceTrigger=PropertyChanged}" Margin="0,4,0,0"/>
-            <TextBlock Grid.Row="6" Grid.Column="1" Grid.ColumnSpan="2" Style="{StaticResource Hint}"
-                       Text="1000-2000 HU"/>
         </Grid>
 
         <!-- Calculate -->
@@ -188,7 +182,6 @@
                         <Expander Header="Detailed breakdown" Margin="0,12,0,0">
                             <StackPanel Margin="4,6,0,0" Grid.IsSharedSizeScope="True">
 
-
                                 <TextBlock Text="Measured from the contour" Style="{StaticResource SectionHeader}"/>
                                 <Grid>
                                     <Grid.ColumnDefinitions>
@@ -204,36 +197,34 @@
                                     </Grid.RowDefinitions>
 
                                     <TextBlock Grid.Row="0" Grid.Column="0" Style="{StaticResource DetailLabel}" Text="Voxels in contour"/>
-                                    <TextBlock Grid.Row="0" Grid.Column="1" Style="{StaticResource DetailValue}" Text="{Binding Statistics.VoxelCount}"/>
+                                    <TextBlock Grid.Row="0" Grid.Column="1" Style="{StaticResource DetailValue}" Text="{Binding Result.VoxelCount}"/>
 
-                                    <TextBlock Grid.Row="1" Grid.Column="0" Style="{StaticResource DetailLabel}" Text="P70 / P80 / P90"/>
+                                    <TextBlock Grid.Row="1" Grid.Column="0" Style="{StaticResource DetailLabel}" Text="P80 / P90"/>
                                     <TextBlock Grid.Row="1" Grid.Column="1" Style="{StaticResource DetailValue}">
-                                        <Run Text="{Binding Statistics.P70Hu, Mode=OneWay, StringFormat={}{0:0}}"/>
+                                        <Run Text="{Binding Result.P80Hu, Mode=OneWay, StringFormat={}{0:0}}"/>
                                         <Run Text=" / "/>
-                                        <Run Text="{Binding Statistics.P80Hu, Mode=OneWay, StringFormat={}{0:0}}"/>
-                                        <Run Text=" / "/>
-                                        <Run Text="{Binding Statistics.P90Hu, Mode=OneWay, StringFormat={}{0:0}}"/>
+                                        <Run Text="{Binding Result.P90Hu, Mode=OneWay, StringFormat={}{0:0}}"/>
                                         <Run Text=" HU"/>
                                     </TextBlock>
 
-                                    <TextBlock Grid.Row="2" Grid.Column="0" Style="{StaticResource DetailLabel}" Text="Pixel size / FOV"/>
-                                    <TextBlock Grid.Row="2" Grid.Column="1" Style="{StaticResource DetailValue}">
+                                    <TextBlock Grid.Row="2" Grid.Column="0" Style="{StaticResource DetailLabel}" Text="avg(P80, P90)"/>
+                                    <TextBlock Grid.Row="2" Grid.Column="1" Style="{StaticResource DetailValue}" FontWeight="SemiBold"
+                                               Text="{Binding Result.MetricHu, StringFormat='{}{0:0} HU'}"/>
+
+                                    <TextBlock Grid.Row="3" Grid.Column="0" Style="{StaticResource DetailLabel}" Text="Pixel size / FOV"/>
+                                    <TextBlock Grid.Row="3" Grid.Column="1" Style="{StaticResource DetailValue}">
                                         <Run Text="{Binding Statistics.PixelSizeMm, Mode=OneWay, StringFormat={}{0:0.###}}"/>
                                         <Run Text=" mm / "/>
                                         <Run Text="{Binding Statistics.FovMm, Mode=OneWay, StringFormat={}{0:0}}"/>
                                         <Run Text=" mm"/>
                                     </TextBlock>
 
-                                    <TextBlock Grid.Row="3" Grid.Column="0" Style="{StaticResource DetailLabel}" Text="Diameter entered"/>
-                                    <TextBlock Grid.Row="3" Grid.Column="1" Style="{StaticResource DetailValue}"
-                                               Text="{Binding Result.DiameterMm, StringFormat='{}{0:0.#} mm'}"/>
-
-                                    <TextBlock Grid.Row="4" Grid.Column="0" Style="{StaticResource DetailLabel}" Text="Threshold entered"/>
+                                    <TextBlock Grid.Row="4" Grid.Column="0" Style="{StaticResource DetailLabel}" Text="Diameter entered"/>
                                     <TextBlock Grid.Row="4" Grid.Column="1" Style="{StaticResource DetailValue}"
-                                               Text="{Binding Result.ThresholdHu, StringFormat='{}{0:0} HU'}"/>
+                                               Text="{Binding Result.DiameterMm, StringFormat='{}{0:0.#} mm'}"/>
                                 </Grid>
 
-                                <TextBlock Text="Check 1 - global cutoff (no lookup)" Style="{StaticResource SectionHeader}"/>
+                                <TextBlock Text="Cutoff for this diameter and pixel size" Style="{StaticResource SectionHeader}"/>
                                 <Grid>
                                     <Grid.ColumnDefinitions>
                                         <ColumnDefinition Width="Auto" SharedSizeGroup="DetailLabel"/>
@@ -243,68 +234,52 @@
                                         <RowDefinition Height="Auto"/>
                                         <RowDefinition Height="Auto"/>
                                         <RowDefinition Height="Auto"/>
+                                        <RowDefinition Height="Auto"/>
+                                        <RowDefinition Height="Auto"/>
+                                        <RowDefinition Height="Auto"/>
                                     </Grid.RowDefinitions>
 
-                                    <TextBlock Grid.Row="0" Grid.Column="0" Style="{StaticResource DetailLabel}" Text="avg(P80, P90)"/>
+                                    <TextBlock Grid.Row="0" Grid.Column="0" Style="{StaticResource DetailLabel}" Text="Cutoff"/>
                                     <TextBlock Grid.Row="0" Grid.Column="1" Style="{StaticResource DetailValue}">
-                                        <Run Text="{Binding Result.GlobalMetricHu, Mode=OneWay, StringFormat={}{0:0}}"/>
-                                        <Run Text=" HU (stainless steel if above "/>
-                                        <Run Text="{Binding Result.GlobalCutoffHu, Mode=OneWay, StringFormat={}{0:0}}"/>
-                                        <Run Text=" HU)"/>
+                                        <Run Text="{Binding Result.CutoffHu, Mode=OneWay, StringFormat={}{0:0}}"/>
+                                        <Run Text=" HU (stainless steel above, titanium below)" Foreground="#666"/>
                                     </TextBlock>
 
-                                    <TextBlock Grid.Row="1" Grid.Column="0" Style="{StaticResource DetailLabel}" Text="Result"/>
+                                    <TextBlock Grid.Row="1" Grid.Column="0" Style="{StaticResource DetailLabel}" Text="Side of cutoff"/>
                                     <TextBlock Grid.Row="1" Grid.Column="1" Style="{StaticResource DetailValue}" FontWeight="SemiBold"
-                                               Text="{Binding Result.GlobalVerdictText}"/>
+                                               Text="{Binding Result.SideOfCutoffText}"/>
 
                                     <TextBlock Grid.Row="2" Grid.Column="0" Style="{StaticResource DetailLabel}" Text="Margin from cutoff"/>
                                     <TextBlock Grid.Row="2" Grid.Column="1" Style="{StaticResource DetailValue}"
-                                               Text="{Binding Result.GlobalMarginPercent, StringFormat='{}{0:0}%'}"/>
-                                </Grid>
+                                               Text="{Binding Result.MarginPercent, StringFormat='{}{0:+0.0;-0.0;0.0}%'}"/>
 
-                                <TextBlock Text="Check 2 - lookup matched on diameter, pixel size and threshold" Style="{StaticResource SectionHeader}"/>
-                                <Grid>
-                                    <Grid.ColumnDefinitions>
-                                        <ColumnDefinition Width="Auto" SharedSizeGroup="DetailLabel"/>
-                                        <ColumnDefinition Width="*"/>
-                                    </Grid.ColumnDefinitions>
-                                    <Grid.RowDefinitions>
-                                        <RowDefinition Height="Auto"/>
-                                        <RowDefinition Height="Auto"/>
-                                        <RowDefinition Height="Auto"/>
-                                        <RowDefinition Height="Auto"/>
-                                        <RowDefinition Height="Auto"/>
-                                    </Grid.RowDefinitions>
-
-                                    <TextBlock Grid.Row="0" Grid.Column="0" Style="{StaticResource DetailLabel}" Text="avg(P70, P80, P90)"/>
-                                    <TextBlock Grid.Row="0" Grid.Column="1" Style="{StaticResource DetailValue}"
-                                               Text="{Binding Result.MatchedMetricHu, StringFormat='{}{0:0} HU'}"/>
-
-                                    <TextBlock Grid.Row="1" Grid.Column="0" Style="{StaticResource DetailLabel}" Text="Expected (SS / Ti)"/>
-                                    <TextBlock Grid.Row="1" Grid.Column="1" Style="{StaticResource DetailValue}">
-                                        <Run Text="{Binding Result.ExpectedStainlessSteelHu, Mode=OneWay, StringFormat={}{0:0}}"/>
-                                        <Run Text=" / "/>
-                                        <Run Text="{Binding Result.ExpectedTitaniumHu, Mode=OneWay, StringFormat={}{0:0}}"/>
+                                    <TextBlock Grid.Row="3" Grid.Column="0" Style="{StaticResource DetailLabel}" Text="Grey zone (±10%)"/>
+                                    <TextBlock Grid.Row="3" Grid.Column="1" Style="{StaticResource DetailValue}">
+                                        <Run Text="{Binding Result.GreyZoneLowerHu, Mode=OneWay, StringFormat={}{0:0}}"/>
+                                        <Run Text=" - "/>
+                                        <Run Text="{Binding Result.GreyZoneUpperHu, Mode=OneWay, StringFormat={}{0:0}}"/>
                                         <Run Text=" HU"/>
                                     </TextBlock>
 
-                                    <TextBlock Grid.Row="2" Grid.Column="0" Style="{StaticResource DetailLabel}" Text="Boundary √(SS × Ti)"/>
-                                    <TextBlock Grid.Row="2" Grid.Column="1" Style="{StaticResource DetailValue}"
-                                               Text="{Binding Result.MatchedCutoffHu, StringFormat='{}{0:0} HU'}"/>
-
-                                    <TextBlock Grid.Row="3" Grid.Column="0" Style="{StaticResource DetailLabel}" Text="Result"/>
-                                    <TextBlock Grid.Row="3" Grid.Column="1" Style="{StaticResource DetailValue}" FontWeight="SemiBold"
-                                               Text="{Binding Result.MatchedVerdictText}"/>
-
-                                    <TextBlock Grid.Row="4" Grid.Column="0" Style="{StaticResource DetailLabel}" Text="Normalised margin"/>
+                                    <TextBlock Grid.Row="4" Grid.Column="0" Style="{StaticResource DetailLabel}" Text="Range seen (Ti low - SS high)"/>
                                     <TextBlock Grid.Row="4" Grid.Column="1" Style="{StaticResource DetailValue}">
-                                        <Run Text="{Binding Result.MatchedMargin, Mode=OneWay, StringFormat={}{0:0.00}}"/>
-                                        <Run Text=" (1 = exactly on expected value, 0 = on boundary)" Foreground="#666"/>
+                                        <Run Text="{Binding Result.LowestTitaniumHu, Mode=OneWay, StringFormat={}{0:0}}"/>
+                                        <Run Text=" - "/>
+                                        <Run Text="{Binding Result.HighestStainlessSteelHu, Mode=OneWay, StringFormat={}{0:0}}"/>
+                                        <Run Text=" HU"/>
+                                    </TextBlock>
+
+                                    <TextBlock Grid.Row="5" Grid.Column="0" Style="{StaticResource DetailLabel}" Text="Reportable range"/>
+                                    <TextBlock Grid.Row="5" Grid.Column="1" Style="{StaticResource DetailValue}">
+                                        <Run Text="{Binding Result.OutsideRangeLowerHu, Mode=OneWay, StringFormat={}{0:0}}"/>
+                                        <Run Text=" - "/>
+                                        <Run Text="{Binding Result.OutsideRangeUpperHu, Mode=OneWay, StringFormat={}{0:0}}"/>
+                                        <Run Text=" HU (range seen ±15%)" Foreground="#666"/>
                                     </TextBlock>
                                 </Grid>
 
                                 <TextBlock Style="{StaticResource Hint}" Margin="0,10,0,0"
-                                           Text="A material is reported only when both checks agree. Reference values come from a phantom scanned on this site's CT; see the README for the method and its limits."/>
+                                           Text="The cutoff is interpolated from phantom scans on this site's CT at 4-16 mm and 0.62-1.37 mm pixel size; see the README for the method and its limits."/>
                             </StackPanel>
                         </Expander>
                     </StackPanel>

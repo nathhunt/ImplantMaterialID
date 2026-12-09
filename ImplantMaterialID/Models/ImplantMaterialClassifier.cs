@@ -3,26 +3,30 @@ using System;
 namespace ImplantMaterialID.Models
 {
     /// <summary>
-    /// Classifies a contoured rod as stainless steel or titanium from the upper percentiles of
-    /// its voxel HU, using two classifiers that must agree:
+    /// Classifies a contoured rod as stainless steel or titanium from avg(P80, P90) of its voxel
+    /// HU, compared with a cutoff that moves with the implant diameter and CT pixel size.
     ///
-    /// 1. Global: avg(P80, P90) against a single cutoff. Needs no metadata - the upper tail is
-    ///    dominated by voxels fully inside the metal, so it is barely affected by the
-    ///    partial-volume averaging that pulls lower percentiles down in thin rods / coarse pixels.
-    /// 2. Matched: avg(P70, P80, P90) against the phantom values for both metals, interpolated at
-    ///    this structure's diameter, pixel size and threshold. Uses more voxels than the global
-    ///    metric, at the cost of needing the metadata.
-    ///
-    /// Averaging several percentiles rather than using one (e.g. P90 alone) reduces how much the
-    /// result rests on a handful of tail voxels in small structures.
+    /// The upper percentiles are dominated by voxels fully inside the metal, so they are much
+    /// less affected than the mean or lower percentiles by partial-volume averaging at the rod's
+    /// edge. Averaging P80 and P90 rather than using one reduces how much the result rests on a
+    /// handful of tail voxels in small structures. Partial-volume averaging still pulls both
+    /// metals' values down for thin rods and coarse pixels, so the cutoff moves with diameter and
+    /// pixel size rather than being fixed (see README "Classification method").
     /// </summary>
     public static class ImplantMaterialClassifier
     {
         /// <summary>
-        /// avg(P80, P90) cutoff. In the phantom data, stainless steel never drops below ~12,900 HU
-        /// and titanium never exceeds ~9,500 HU, so 11,000 HU leaves ~17% / ~14% margin either side.
+        /// Within this fraction of the cutoff the result is flagged as less certain. In the phantom
+        /// data, every rod within the calibrated range sits at least ~20% from its cutoff.
         /// </summary>
-        public const double DefaultGlobalCutoffHu = 11000.0;
+        public const double GreyZoneFraction = 0.10;
+
+        /// <summary>
+        /// Beyond this fraction below the lowest titanium value, or above the highest stainless steel
+        /// value, seen in the phantom at this diameter and pixel size, the value is treated as outside
+        /// both metals' ranges and no material is reported.
+        /// </summary>
+        public const double OutsideRangeTolerance = 0.15;
 
         /// <summary>
         /// Below this many voxels the upper percentiles rest on very few values (P90 of 100 voxels
@@ -30,72 +34,69 @@ namespace ImplantMaterialID.Models
         /// </summary>
         public const long LowVoxelCountWarning = 100;
 
+        // The tables are interpolated on a log scale, so the cutoff moves by the same percentage
+        // between grid points whichever way it is approached - matching how the cutoff itself is
+        // defined (a geometric mean).
+        private static readonly double[,] LogCutoff = Log(PercentileReferenceData.CutoffHu);
+        private static readonly double[,] LogLowestTitanium = Log(PercentileReferenceData.LowestTitaniumHu);
+        private static readonly double[,] LogHighestStainlessSteel = Log(PercentileReferenceData.HighestStainlessSteelHu);
+
         public static MaterialClassificationResult Classify(
-            double p70Hu,
             double p80Hu,
             double p90Hu,
             long voxelCount,
             double diameterMm,
-            double pixelSizeMm,
-            double thresholdHu,
-            double globalCutoffHu = DefaultGlobalCutoffHu)
+            double pixelSizeMm)
         {
             var result = new MaterialClassificationResult
             {
-                P70Hu = p70Hu,
                 P80Hu = p80Hu,
                 P90Hu = p90Hu,
                 VoxelCount = voxelCount,
                 DiameterMm = diameterMm,
                 PixelSizeMm = pixelSizeMm,
-                ThresholdHu = thresholdHu,
             };
 
-            // --- Classifier 1: global cutoff ---
-            result.GlobalMetricHu = (p80Hu + p90Hu) / 2.0;
-            result.GlobalCutoffHu = globalCutoffHu;
-            result.GlobalVerdict = result.GlobalMetricHu > globalCutoffHu ? LikelyMaterial.StainlessSteel : LikelyMaterial.Titanium;
-            result.GlobalMarginPercent = Math.Abs(result.GlobalMetricHu / globalCutoffHu - 1.0) * 100.0;
+            var cutoff = LookupLog(LogCutoff, diameterMm, pixelSizeMm);
+            double cutoffHu = Math.Exp(cutoff.Value);
 
-            // --- Classifier 2: matched lookup ---
-            // Interpolation is linear, so interpolating each percentile then averaging is the same
-            // as interpolating the average.
-            var ss70 = Lookup(PercentileReferenceData.StainlessSteelP70Hu, diameterMm, pixelSizeMm, thresholdHu);
-            var ss80 = Lookup(PercentileReferenceData.StainlessSteelP80Hu, diameterMm, pixelSizeMm, thresholdHu);
-            var ss90 = Lookup(PercentileReferenceData.StainlessSteelP90Hu, diameterMm, pixelSizeMm, thresholdHu);
-            var ti70 = Lookup(PercentileReferenceData.TitaniumP70Hu, diameterMm, pixelSizeMm, thresholdHu);
-            var ti80 = Lookup(PercentileReferenceData.TitaniumP80Hu, diameterMm, pixelSizeMm, thresholdHu);
-            var ti90 = Lookup(PercentileReferenceData.TitaniumP90Hu, diameterMm, pixelSizeMm, thresholdHu);
+            result.MetricHu = (p80Hu + p90Hu) / 2.0;
+            result.CutoffHu = cutoffHu;
+            result.MarginPercent = (result.MetricHu / cutoffHu - 1.0) * 100.0;
+            result.GreyZoneLowerHu = cutoffHu * (1.0 - GreyZoneFraction);
+            result.GreyZoneUpperHu = cutoffHu * (1.0 + GreyZoneFraction);
+            result.InGreyZone = result.MetricHu > result.GreyZoneLowerHu && result.MetricHu < result.GreyZoneUpperHu;
 
-            double expectedSs = (ss70.Value + ss80.Value + ss90.Value) / 3.0;
-            double expectedTi = (ti70.Value + ti80.Value + ti90.Value) / 3.0;
-            if (expectedSs <= expectedTi || expectedTi <= 0)
-                throw new InvalidOperationException(
-                    "Reference tables are inconsistent: expected stainless steel HU must exceed expected titanium HU.");
+            result.LowestTitaniumHu = Math.Exp(LookupLog(LogLowestTitanium, diameterMm, pixelSizeMm).Value);
+            result.HighestStainlessSteelHu = Math.Exp(LookupLog(LogHighestStainlessSteel, diameterMm, pixelSizeMm).Value);
+            result.OutsideRangeLowerHu = result.LowestTitaniumHu * (1.0 - OutsideRangeTolerance);
+            result.OutsideRangeUpperHu = result.HighestStainlessSteelHu * (1.0 + OutsideRangeTolerance);
+            result.OutsideBothRanges = result.MetricHu < result.OutsideRangeLowerHu || result.MetricHu > result.OutsideRangeUpperHu;
 
-            result.MatchedMetricHu = (p70Hu + p80Hu + p90Hu) / 3.0;
-            result.ExpectedStainlessSteelHu = expectedSs;
-            result.ExpectedTitaniumHu = expectedTi;
+            if (result.OutsideBothRanges)
+                result.Material = LikelyMaterial.Indeterminate;
+            else
+                result.Material = result.MetricHu > cutoffHu ? LikelyMaterial.StainlessSteel : LikelyMaterial.Titanium;
 
-            // Compare on a ratio (log) scale: SS sits at roughly twice Ti, so an absolute-HU
-            // midpoint would give titanium a much narrower band than stainless steel.
-            result.MatchedCutoffHu = Math.Sqrt(expectedSs * expectedTi);
-            result.MatchedVerdict = result.MatchedMetricHu > result.MatchedCutoffHu ? LikelyMaterial.StainlessSteel : LikelyMaterial.Titanium;
-            result.MatchedMargin = result.MatchedMetricHu > 0
-                ? Math.Abs(Math.Log(result.MatchedMetricHu / result.MatchedCutoffHu)) / (0.5 * Math.Log(expectedSs / expectedTi))
-                : 0.0;
-
-            // --- Combined decision ---
-            result.ClassifiersAgree = result.GlobalVerdict == result.MatchedVerdict;
-            result.FinalMaterial = result.ClassifiersAgree ? result.GlobalVerdict : LikelyMaterial.Indeterminate;
-
-            if (!result.ClassifiersAgree)
+            if (result.MetricHu < result.OutsideRangeLowerHu)
             {
                 result.Warnings.Add(
-                    $"Check 1 says {MaterialClassificationResult.Display(result.GlobalVerdict)} but Check 2 says " +
-                    $"{MaterialClassificationResult.Display(result.MatchedVerdict)}. Possible causes: wrong diameter or " +
-                    "threshold entered, contour including non-implant voxels, heavy streak artefact, or a material not in " +
-                    "the reference data.");
+                    $"The HU ({result.MetricHu:0}) is well below the lowest value measured for titanium at this diameter " +
+                    $"and pixel size ({result.LowestTitaniumHu:0} HU). The contour may include material that is not " +
+                    "part of the implant.");
+            }
+            else if (result.MetricHu > result.OutsideRangeUpperHu)
+            {
+                result.Warnings.Add(
+                    $"The HU ({result.MetricHu:0}) is well above the highest value measured for stainless steel at this " +
+                    $"diameter and pixel size ({result.HighestStainlessSteelHu:0} HU). The implant may be a denser metal " +
+                    "(e.g. cobalt-chrome).");
+            }
+            else if (result.InGreyZone)
+            {
+                result.Warnings.Add(
+                    $"The HU ({result.MetricHu:0}) is within {GreyZoneFraction:0%} of the boundary between the two " +
+                    $"metals for this diameter and pixel size ({cutoffHu:0} HU).");
             }
 
             if (voxelCount < LowVoxelCountWarning)
@@ -105,17 +106,24 @@ namespace ImplantMaterialID.Models
                     "and is more easily affected by image noise.");
             }
 
-            AddClampWarning(result, ss70.XClamped, "implant diameter entered", $"{diameterMm:0.#} mm", PercentileReferenceData.DiametersMm, "0", "mm");
-            AddClampWarning(result, ss70.YClamped, "CT pixel size", $"{pixelSizeMm:0.###} mm", PercentileReferenceData.PixelSizesMm, "0.###", "mm");
-            AddClampWarning(result, ss70.ZClamped, "contouring threshold entered", $"{thresholdHu:0} HU", PercentileReferenceData.ThresholdsHu, "0", "HU");
+            AddClampWarning(result, cutoff.XClamped, "implant diameter entered", $"{diameterMm:0.#} mm", PercentileReferenceData.DiametersMm, "0", "mm");
+            AddClampWarning(result, cutoff.YClamped, "CT pixel size", $"{pixelSizeMm:0.###} mm", PercentileReferenceData.PixelSizesMm, "0.###", "mm");
 
             return result;
         }
 
-        private static InterpolationResult Lookup(double[,,] grid, double diameterMm, double pixelSizeMm, double thresholdHu) =>
-            TrilinearInterpolator.Interpolate(
-                PercentileReferenceData.DiametersMm, PercentileReferenceData.PixelSizesMm, PercentileReferenceData.ThresholdsHu,
-                grid, diameterMm, pixelSizeMm, thresholdHu);
+        private static InterpolationResult LookupLog(double[,] logGrid, double diameterMm, double pixelSizeMm) =>
+            BilinearInterpolator.Interpolate(
+                PercentileReferenceData.DiametersMm, PercentileReferenceData.PixelSizesMm, logGrid, diameterMm, pixelSizeMm);
+
+        private static double[,] Log(double[,] grid)
+        {
+            var log = new double[grid.GetLength(0), grid.GetLength(1)];
+            for (int i = 0; i < grid.GetLength(0); i++)
+                for (int j = 0; j < grid.GetLength(1); j++)
+                    log[i, j] = Math.Log(grid[i, j]);
+            return log;
+        }
 
         private static void AddClampWarning(MaterialClassificationResult result, bool clamped, string name, string value, double[] axis, string format, string unit)
         {

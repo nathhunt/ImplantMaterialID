@@ -12,15 +12,21 @@ script:
   - Structure is "<diameter>mm_<threshold>", e.g. "04mm_1500" = 4 mm rod contoured with a
     1500 HU threshold.
   - PixelSizeX_mm / PixelSizeY_mm give the in-plane pixel size.
-  - P70_HU / P80_HU / P90_HU are linear-interpolation percentiles (Excel PERCENTILE.INC /
-    numpy default) of the voxel HU values inside the structure.
+  - P80_HU / P90_HU are linear-interpolation percentiles (Excel PERCENTILE.INC / numpy
+    default) of the voxel HU values inside the structure.
+
+The classifier's metric is avg(P80, P90). For every diameter x pixel size cell this script
+takes, across all contouring thresholds:
+  - the lowest stainless steel value and the highest titanium value, and
+  - the cutoff between them: their geometric mean, i.e. the midpoint on a ratio scale, which
+    gives both metals the same percentage margin.
 
 The script fails loudly if the grid is incomplete (every material must have every
-diameter x pixel size x threshold combination), because the trilinear lookup needs a full
-rectangular grid.
+diameter x pixel size combination), because the bilinear lookup needs a full rectangular grid.
 """
 
 import csv
+import math
 import os
 import sys
 
@@ -28,8 +34,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 CSV_PATH = os.path.join(HERE, "Combined_HU_percentiles.csv")
 OUT_PATH = os.path.join(HERE, "..", "ImplantMaterialID", "Models", "PercentileReferenceData.cs")
 
-MATERIALS = {"SS": "StainlessSteel", "Ti": "Titanium"}
-PERCENTILES = ["P70", "P80", "P90"]
+MATERIALS = ("SS", "Ti")
 
 
 def load_rows(path):
@@ -48,41 +53,52 @@ def load_rows(path):
                 "diameter": float(dia_text.replace("mm", "")),
                 "threshold": float(thr_text),
                 "pixel": px,
-                **{p: float(r[f"{p}_HU"]) for p in PERCENTILES},
+                "metric": (float(r["P80_HU"]) + float(r["P90_HU"])) / 2.0,
             })
     return rows
 
 
-def build_grids(rows):
+def build_tables(rows):
     diameters = sorted({r["diameter"] for r in rows})
     pixels = sorted({r["pixel"] for r in rows})
     thresholds = sorted({r["threshold"] for r in rows})
 
-    grids = {}
-    for material in MATERIALS:
-        for p in PERCENTILES:
-            grid = [[[None] * len(thresholds) for _ in pixels] for _ in diameters]
-            for r in rows:
-                if r["material"] != material:
-                    continue
-                i, j, k = diameters.index(r["diameter"]), pixels.index(r["pixel"]), thresholds.index(r["threshold"])
-                if grid[i][j][k] is not None:
-                    sys.exit(f"Duplicate row for {material} {r['diameter']}mm {r['pixel']}mm {r['threshold']}HU")
-                grid[i][j][k] = r[p]
-            for i, d in enumerate(diameters):
-                for j, px in enumerate(pixels):
-                    for k, t in enumerate(thresholds):
-                        if grid[i][j][k] is None:
-                            sys.exit(f"Missing row for {material} {d}mm {px}mm {t}HU")
-            grids[(material, p)] = grid
-    return diameters, pixels, thresholds, grids
+    lowest_ss, highest_ti, cutoff = [], [], []
+    for d in diameters:
+        ss_row, ti_row, cut_row = [], [], []
+        for px in pixels:
+            cell = [r for r in rows if r["diameter"] == d and r["pixel"] == px]
+            ss = [r["metric"] for r in cell if r["material"] == "SS"]
+            ti = [r["metric"] for r in cell if r["material"] == "Ti"]
+            if not ss or not ti:
+                sys.exit(f"Missing stainless steel or titanium rows for {d} mm, {px} mm pixels")
+            if min(ss) <= max(ti):
+                sys.exit(f"Stainless steel and titanium overlap at {d} mm, {px} mm pixels - no cutoff separates them")
+            ss_row.append(min(ss))
+            ti_row.append(max(ti))
+            cut_row.append(math.sqrt(min(ss) * max(ti)))
+        lowest_ss.append(ss_row)
+        highest_ti.append(ti_row)
+        cutoff.append(cut_row)
+
+    # The range of each metal over all thresholds, for the "outside both ranges" check.
+    lowest_ti = [[min(r["metric"] for r in rows if r["diameter"] == d and r["pixel"] == px and r["material"] == "Ti")
+                  for px in pixels] for d in diameters]
+    highest_ss = [[max(r["metric"] for r in rows if r["diameter"] == d and r["pixel"] == px and r["material"] == "SS")
+                   for px in pixels] for d in diameters]
+
+    return diameters, pixels, thresholds, {
+        "CutoffHu": ("Cutoff: the geometric mean of the lowest stainless steel and highest titanium value.", cutoff),
+        "LowestTitaniumHu": ("Lowest titanium value - the bottom of the range seen for either metal.", lowest_ti),
+        "HighestStainlessSteelHu": ("Highest stainless steel value - the top of the range seen for either metal.", highest_ss),
+    }
 
 
 def fmt(v):
     return f"{v:g}"
 
 
-def render(diameters, pixels, thresholds, grids):
+def render(diameters, pixels, thresholds, tables):
     out = []
     w = out.append
     w("// <auto-generated>")
@@ -92,9 +108,9 @@ def render(diameters, pixels, thresholds, grids):
     w("namespace ImplantMaterialID.Models")
     w("{")
     w("    /// <summary>")
-    w("    /// Phantom characterisation of the upper HU percentiles of stainless steel and titanium rods,")
-    w("    /// indexed [diameterIndex, pixelSizeIndex, thresholdIndex]. Only valid for the scanner,")
-    w("    /// protocol and reconstruction the phantom was scanned with - see README.")
+    w("    /// Phantom characterisation of avg(P80, P90) for stainless steel and titanium rods, indexed")
+    w("    /// [diameterIndex, pixelSizeIndex] and taken across all contouring thresholds. Only valid for the")
+    w("    /// scanner, protocol and reconstruction the phantom was scanned with - see README.")
     w("    /// </summary>")
     w("    public static class PercentileReferenceData")
     w("    {")
@@ -104,21 +120,17 @@ def render(diameters, pixels, thresholds, grids):
     w("        /// <summary>In-plane pixel sizes (mm), ascending.</summary>")
     w(f"        public static readonly double[] PixelSizesMm = {{ {', '.join(fmt(p) for p in pixels)} }};")
     w("")
-    w("        /// <summary>HU thresholds used to create the structures, ascending.</summary>")
-    w(f"        public static readonly double[] ThresholdsHu = {{ {', '.join(fmt(t) for t in thresholds)} }};")
-    for material, name in MATERIALS.items():
-        for p in PERCENTILES:
-            grid = grids[(material, p)]
-            w("")
-            w(f"        public static readonly double[,,] {name}{p}Hu =")
-            w("        {")
-            for i, d in enumerate(diameters):
-                w(f"            // {fmt(d)} mm; rows = pixel size {', '.join(fmt(x) for x in pixels)}; columns = threshold {', '.join(fmt(t) for t in thresholds)}")
-                w("            {")
-                for j in range(len(pixels)):
-                    w("                { " + ", ".join(fmt(v) for v in grid[i][j]) + " },")
-                w("            },")
-            w("        };")
+    w("        /// <summary>Contouring thresholds (HU) the phantom structures were made with - the values below cover all of them.</summary>")
+    w(f"        public static readonly double[] CalibratedThresholdsHu = {{ {', '.join(fmt(t) for t in thresholds)} }};")
+    for name, (doc, grid) in tables.items():
+        w("")
+        w(f"        /// <summary>{doc}</summary>")
+        w(f"        public static readonly double[,] {name} =")
+        w("        {")
+        w(f"            // rows = diameter {', '.join(fmt(d) for d in diameters)} mm; columns = pixel size {', '.join(fmt(p) for p in pixels)} mm")
+        for row in grid:
+            w("            { " + ", ".join(f"{v:.1f}" for v in row) + " },")
+        w("        };")
     w("    }")
     w("}")
     return "\n".join(out) + "\n"
@@ -126,11 +138,11 @@ def render(diameters, pixels, thresholds, grids):
 
 def main():
     rows = load_rows(CSV_PATH)
-    diameters, pixels, thresholds, grids = build_grids(rows)
+    diameters, pixels, thresholds, tables = build_tables(rows)
     with open(OUT_PATH, "w", newline="\n") as f:
-        f.write(render(diameters, pixels, thresholds, grids))
+        f.write(render(diameters, pixels, thresholds, tables))
     print(f"Wrote {os.path.normpath(OUT_PATH)} from {len(rows)} rows "
-          f"({len(diameters)} diameters x {len(pixels)} pixel sizes x {len(thresholds)} thresholds).")
+          f"({len(diameters)} diameters x {len(pixels)} pixel sizes, {len(thresholds)} thresholds).")
 
 
 if __name__ == "__main__":

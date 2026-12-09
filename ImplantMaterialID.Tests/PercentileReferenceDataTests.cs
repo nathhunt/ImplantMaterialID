@@ -7,132 +7,87 @@ using Xunit;
 namespace ImplantMaterialID.Tests
 {
     /// <summary>
-    /// PercentileReferenceData.cs is generated from the phantom CSV. These check the generated
-    /// file is well-formed and hasn't drifted from the CSV (e.g. the CSV was updated but the
-    /// generator wasn't re-run, or the generated file was edited by hand).
+    /// Checks the generated tables against the phantom CSV they were generated from, so a stale or
+    /// hand-edited PercentileReferenceData.cs is caught.
     /// </summary>
     public class PercentileReferenceDataTests
     {
-        public static IEnumerable<object[]> AllGrids()
+        // Values in the generated file are rounded to 1 decimal place.
+        private const double Rounding = 0.051;
+
+        private static double Metric(PhantomRod r) => (r.P80Hu + r.P90Hu) / 2.0;
+
+        private static IEnumerable<PhantomRod> Cell(int i, int j) =>
+            PhantomData.Rods.Where(r => r.DiameterMm == PercentileReferenceData.DiametersMm[i]
+                                        && Math.Round(r.PixelSizeMm, 3) == PercentileReferenceData.PixelSizesMm[j]);
+
+        private static IEnumerable<(int i, int j)> AllCells()
         {
-            yield return new object[] { "StainlessSteelP70Hu" };
-            yield return new object[] { "StainlessSteelP80Hu" };
-            yield return new object[] { "StainlessSteelP90Hu" };
-            yield return new object[] { "TitaniumP70Hu" };
-            yield return new object[] { "TitaniumP80Hu" };
-            yield return new object[] { "TitaniumP90Hu" };
+            for (int i = 0; i < PercentileReferenceData.DiametersMm.Length; i++)
+                for (int j = 0; j < PercentileReferenceData.PixelSizesMm.Length; j++)
+                    yield return (i, j);
         }
 
-        private static double[,,] Grid(string name)
+        [Fact]
+        public void Axes_MatchTheCsv()
         {
-            switch (name)
+            Assert.Equal(PhantomData.Rods.Select(r => r.DiameterMm).Distinct().OrderBy(d => d),
+                         PercentileReferenceData.DiametersMm);
+            Assert.Equal(PhantomData.Rods.Select(r => Math.Round(r.PixelSizeMm, 3)).Distinct().OrderBy(p => p),
+                         PercentileReferenceData.PixelSizesMm);
+            Assert.Equal(PhantomData.Rods.Select(r => r.ThresholdHu).Distinct().OrderBy(t => t),
+                         PercentileReferenceData.CalibratedThresholdsHu);
+        }
+
+        [Fact]
+        public void TablesHaveTheShapeOfTheAxes()
+        {
+            int nd = PercentileReferenceData.DiametersMm.Length, np = PercentileReferenceData.PixelSizesMm.Length;
+            foreach (var t in new[] { PercentileReferenceData.CutoffHu, PercentileReferenceData.LowestTitaniumHu, PercentileReferenceData.HighestStainlessSteelHu })
             {
-                case "StainlessSteelP70Hu": return PercentileReferenceData.StainlessSteelP70Hu;
-                case "StainlessSteelP80Hu": return PercentileReferenceData.StainlessSteelP80Hu;
-                case "StainlessSteelP90Hu": return PercentileReferenceData.StainlessSteelP90Hu;
-                case "TitaniumP70Hu": return PercentileReferenceData.TitaniumP70Hu;
-                case "TitaniumP80Hu": return PercentileReferenceData.TitaniumP80Hu;
-                case "TitaniumP90Hu": return PercentileReferenceData.TitaniumP90Hu;
-                default: throw new ArgumentOutOfRangeException(nameof(name));
+                Assert.Equal(nd, t.GetLength(0));
+                Assert.Equal(np, t.GetLength(1));
+            }
+        }
+
+        [Fact]
+        public void EveryCell_MatchesARecomputationFromTheCsv()
+        {
+            foreach (var (i, j) in AllCells())
+            {
+                var rods = Cell(i, j).ToList();
+                var ss = rods.Where(r => r.Material == LikelyMaterial.StainlessSteel).Select(Metric).ToList();
+                var ti = rods.Where(r => r.Material == LikelyMaterial.Titanium).Select(Metric).ToList();
+                Assert.NotEmpty(ss);
+                Assert.NotEmpty(ti);
+
+                Assert.Equal(Math.Sqrt(ss.Min() * ti.Max()), PercentileReferenceData.CutoffHu[i, j], Rounding);
+                Assert.Equal(ti.Min(), PercentileReferenceData.LowestTitaniumHu[i, j], Rounding);
+                Assert.Equal(ss.Max(), PercentileReferenceData.HighestStainlessSteelHu[i, j], Rounding);
+            }
+        }
+
+        [Fact]
+        public void EveryCutoff_SeparatesTheMetalsInItsCell()
+        {
+            foreach (var (i, j) in AllCells())
+            {
+                var rods = Cell(i, j).ToList();
+                double cutoff = PercentileReferenceData.CutoffHu[i, j];
+
+                Assert.True(rods.Where(r => r.Material == LikelyMaterial.Titanium).Max(Metric) < cutoff);
+                Assert.True(rods.Where(r => r.Material == LikelyMaterial.StainlessSteel).Min(Metric) > cutoff);
+                Assert.True(PercentileReferenceData.LowestTitaniumHu[i, j] < cutoff);
+                Assert.True(cutoff < PercentileReferenceData.HighestStainlessSteelHu[i, j]);
             }
         }
 
         [Fact]
         public void Axes_AreStrictlyAscending()
         {
-            AssertStrictlyAscending(PercentileReferenceData.DiametersMm);
-            AssertStrictlyAscending(PercentileReferenceData.PixelSizesMm);
-            AssertStrictlyAscending(PercentileReferenceData.ThresholdsHu);
-        }
-
-        [Theory]
-        [MemberData(nameof(AllGrids))]
-        public void Grid_ShapeMatchesAxes(string gridName)
-        {
-            var grid = Grid(gridName);
-
-            Assert.Equal(PercentileReferenceData.DiametersMm.Length, grid.GetLength(0));
-            Assert.Equal(PercentileReferenceData.PixelSizesMm.Length, grid.GetLength(1));
-            Assert.Equal(PercentileReferenceData.ThresholdsHu.Length, grid.GetLength(2));
-        }
-
-        [Fact]
-        public void AxesMatchPhantomCsv()
-        {
-            Assert.Equal(PhantomData.Rods.Select(r => r.DiameterMm).Distinct().OrderBy(v => v), PercentileReferenceData.DiametersMm);
-            Assert.Equal(PhantomData.Rods.Select(r => r.PixelSizeMm).Distinct().OrderBy(v => v), PercentileReferenceData.PixelSizesMm);
-            Assert.Equal(PhantomData.Rods.Select(r => r.ThresholdHu).Distinct().OrderBy(v => v), PercentileReferenceData.ThresholdsHu);
-        }
-
-        [Fact]
-        public void PhantomCsv_HasExactlyOneRowPerGridPointPerMaterial()
-        {
-            int gridPoints = PercentileReferenceData.DiametersMm.Length
-                             * PercentileReferenceData.PixelSizesMm.Length
-                             * PercentileReferenceData.ThresholdsHu.Length;
-
-            foreach (var material in new[] { LikelyMaterial.StainlessSteel, LikelyMaterial.Titanium })
-            {
-                var rows = PhantomData.Rods.Where(r => r.Material == material).ToList();
-                Assert.Equal(gridPoints, rows.Count);
-                Assert.Equal(gridPoints, rows.Select(r => (r.DiameterMm, r.PixelSizeMm, r.ThresholdHu)).Distinct().Count());
-            }
-        }
-
-        [Theory]
-        [MemberData(nameof(PhantomData.RodCases), MemberType = typeof(PhantomData))]
-        public void GridValues_MatchPhantomCsv(string structureSet, string structure)
-        {
-            var rod = PhantomData.Find(structureSet, structure);
-            int i = Array.IndexOf(PercentileReferenceData.DiametersMm, rod.DiameterMm);
-            int j = Array.IndexOf(PercentileReferenceData.PixelSizesMm, rod.PixelSizeMm);
-            int k = Array.IndexOf(PercentileReferenceData.ThresholdsHu, rod.ThresholdHu);
-            bool ss = rod.Material == LikelyMaterial.StainlessSteel;
-
-            Assert.Equal(rod.P70Hu, (ss ? PercentileReferenceData.StainlessSteelP70Hu : PercentileReferenceData.TitaniumP70Hu)[i, j, k]);
-            Assert.Equal(rod.P80Hu, (ss ? PercentileReferenceData.StainlessSteelP80Hu : PercentileReferenceData.TitaniumP80Hu)[i, j, k]);
-            Assert.Equal(rod.P90Hu, (ss ? PercentileReferenceData.StainlessSteelP90Hu : PercentileReferenceData.TitaniumP90Hu)[i, j, k]);
-        }
-
-        [Fact]
-        public void PercentilesAreOrderedAtEveryGridPoint()
-        {
-            ForEachGridPoint((i, j, k) =>
-            {
-                Assert.True(PercentileReferenceData.StainlessSteelP70Hu[i, j, k] <= PercentileReferenceData.StainlessSteelP80Hu[i, j, k]);
-                Assert.True(PercentileReferenceData.StainlessSteelP80Hu[i, j, k] <= PercentileReferenceData.StainlessSteelP90Hu[i, j, k]);
-                Assert.True(PercentileReferenceData.TitaniumP70Hu[i, j, k] <= PercentileReferenceData.TitaniumP80Hu[i, j, k]);
-                Assert.True(PercentileReferenceData.TitaniumP80Hu[i, j, k] <= PercentileReferenceData.TitaniumP90Hu[i, j, k]);
-            });
-        }
-
-        [Fact]
-        public void StainlessSteelExceedsTitaniumAtEveryGridPoint()
-        {
-            // The classifier throws if this ever fails for an interpolated point; checking every
-            // grid point guarantees it can't, since interpolation is a convex combination.
-            ForEachGridPoint((i, j, k) =>
-            {
-                double ss = PercentileReferenceData.StainlessSteelP70Hu[i, j, k] + PercentileReferenceData.StainlessSteelP80Hu[i, j, k] + PercentileReferenceData.StainlessSteelP90Hu[i, j, k];
-                double ti = PercentileReferenceData.TitaniumP70Hu[i, j, k] + PercentileReferenceData.TitaniumP80Hu[i, j, k] + PercentileReferenceData.TitaniumP90Hu[i, j, k];
-                Assert.True(ti > 0);
-                Assert.True(ss > ti, $"SS <= Ti at grid point [{i}, {j}, {k}]");
-            });
-        }
-
-        private static void ForEachGridPoint(Action<int, int, int> check)
-        {
-            for (int i = 0; i < PercentileReferenceData.DiametersMm.Length; i++)
-                for (int j = 0; j < PercentileReferenceData.PixelSizesMm.Length; j++)
-                    for (int k = 0; k < PercentileReferenceData.ThresholdsHu.Length; k++)
-                        check(i, j, k);
-        }
-
-        private static void AssertStrictlyAscending(double[] values)
-        {
-            Assert.NotEmpty(values);
-            for (int i = 1; i < values.Length; i++)
-                Assert.True(values[i] > values[i - 1], $"Axis not strictly ascending at index {i}.");
+            foreach (var axis in new[] { PercentileReferenceData.DiametersMm, PercentileReferenceData.PixelSizesMm })
+                for (int k = 1; k < axis.Length; k++)
+                    Assert.True(axis[k] > axis[k - 1]);
         }
     }
 }

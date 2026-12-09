@@ -4,24 +4,22 @@ A stand-alone ESAPI WPF application (MVVM) that:
 
 1. Opens a patient by ID.
 2. Lets you pick a structure set, then a structure (the contoured metal implant).
-3. Computes the **P70, P80 and P90 HU** of that structure from every CT voxel it contains,
-   plus the CT's **pixel size**.
-4. Takes a user-entered **implant diameter (mm)** and the **HU threshold** that was used to
-   create the structure.
-5. Runs two classifiers - a global cutoff on avg(P80, P90), and a lookup of avg(P70, P80, P90)
-   matched on diameter, pixel size and threshold - and reports stainless steel or titanium
-   only when they agree, flagging anything that needs manual review. See
+3. Computes the **P80 and P90 HU** of that structure from every CT voxel it contains, plus
+   the CT's **pixel size**.
+4. Takes a user-entered **implant diameter (mm)**.
+5. Compares avg(P80, P90) with a **cutoff that moves with diameter and pixel size**, and
+   reports stainless steel or titanium, flagging anything that needs a closer look. See
    ["Classification method"](#classification-method) below.
 
 ## What it looks like
 
-The answer is shown as a colour-coded card: **green** when both checks agree, **amber** when
-they agree but something was flagged (shown on the card), and **red** when they disagree and
-no material is reported.
+The answer is shown as a colour-coded card: **green** for a clear result, **amber** when a
+material is reported but something was flagged (the reasons are shown on the card), and
+**red** when the HU is outside the range of both metals and no material is reported.
 
-| Both checks agree | Result flagged | Checks disagree |
+| Clear result | Result flagged | Outside both ranges |
 |---|---|---|
-| ![Titanium result, both checks agree](docs/images/ui_result_titanium.png) | ![Stainless steel result flagged for a small contour](docs/images/ui_result_flagged.png) | ![Unable to determine, the two checks disagree](docs/images/ui_result_disagree.png) |
+| ![Titanium, clear result](docs/images/ui_result_titanium.png) | ![Stainless steel result flagged for a small contour](docs/images/ui_result_flagged.png) | ![Unable to determine, HU outside the range of either metal](docs/images/ui_result_outside.png) |
 
 The numbers behind the result are in the collapsible **Detailed breakdown**:
 
@@ -29,9 +27,10 @@ The numbers behind the result are in the collapsible **Detailed breakdown**:
 
 These are renderings of the window layout, not screenshots taken on Windows, so fonts and
 control styling differ slightly from the real app. The green and amber examples use rows from
-the phantom data (10 mm Ti at 1.073 mm pixels / 1500 HU; 4 mm SS at 1.367 mm pixels /
-1000 HU). The red example uses made-up percentiles, since no phantom case makes the checks
-disagree.
+the phantom data (10 mm Ti at 1.073 mm pixels; 4 mm SS at 1.367 mm pixels, a 64-voxel
+contour). The red example uses made-up percentiles, since no phantom rod falls outside the
+range. The images are rendered by `docs/render_ui_images.py` (needs Chromium and Pillow); re-run it after
+changing the window.
 
 ## Project layout
 
@@ -53,6 +52,7 @@ calibration/
   Combined_HU_percentiles.csv             <- phantom HU percentiles (source of truth for the reference tables)
   generate_reference_data.py              <- regenerates Models/PercentileReferenceData.cs from the CSV
 docs/images/                              <- UI images used in this README
+docs/render_ui_images.py                  <- regenerates docs/images/ (HTML mock of the window -> PNG)
 ImplantMaterialID.EclipseLauncher/
   ImplantMaterialID.EclipseLauncher.csproj  <- builds ImplantMaterialID.EclipseLauncher.esapi.dll - see below
   Script.cs                                 <- Eclipse binary plugin that launches the exe above
@@ -110,12 +110,14 @@ unit tests below.
 `ImplantMaterialID.Tests` (xUnit) covers everything that doesn't touch ESAPI or WPF:
 
 - `Percentile` - matches Hyndman & Fan definition 7 (numpy / Excel `PERCENTILE.INC`) values.
-- `TrilinearInterpolator` - exact at grid points, reproduces a multilinear function between
+- `BilinearInterpolator` - exact at grid points, reproduces a bilinear function between
   them, clamps and flags out-of-range queries.
-- `PercentileReferenceData` - the generated tables match `calibration/Combined_HU_percentiles.csv`
-  value for value, so a CSV change without re-running the generator fails the tests.
-- `ImplantMaterialClassifier` - **every one of the 168 phantom rods is classified correctly by
-  both checks**, plus the cutoffs, margins, disagreement handling and each warning.
+- `PercentileReferenceData` - the generated tables match a recomputation from
+  `calibration/Combined_HU_percentiles.csv` cell for cell, so a CSV change without re-running
+  the generator fails the tests.
+- `ImplantMaterialClassifier` - **every one of the 168 phantom rods is classified correctly**,
+  at least 20% from its cutoff, plus the cutoff interpolation, grey zone, outside-range rule and
+  each warning.
 - `MaterialClassificationResult` and `LaunchArguments` (command-line parsing).
 
 The test project compiles the `Models/` source files and `Services/LaunchArguments.cs`
@@ -276,7 +278,7 @@ comments too:
    `EsapiPatientService.CollectHuValues`) - whether the buffer is indexed `[x, y]` or `[y, x]`
    has differed across ESAPI versions. Test the HU calculation against a structure of
    known, uniform composition first (e.g. contour a small sphere in a water-equivalent
-   region and confirm you get P70-P90 of ~0 HU, or contour a phantom insert of known HU). If the
+   region and confirm you get P80-P90 of ~0 HU, or contour a phantom insert of known HU). If the
    number comes back wildly wrong (e.g. air/background values for a structure you know is
    metal), swap the two indices used when reading `buffer[i, j]` and when allocating it.
 
@@ -301,32 +303,46 @@ better. In the phantom data:
 | P70 | 7,250 vs 9,088 HU - overlaps |
 | Mean | overlaps |
 
-Averaging several percentiles rather than relying on one (e.g. P90 alone) reduces how much the
-answer depends on a handful of tail voxels in small structures: P90 of a 39-voxel structure
-is set by ~4 voxels.
+Averaging P80 and P90 rather than relying on one (e.g. P90 alone) reduces how much the answer
+depends on a handful of tail voxels in small structures: P90 of a 39-voxel structure is set by
+~4 voxels. Clinical testing at this site also found avg(P80, P90) the most reliable.
 
-### The two classifiers (`Models/ImplantMaterialClassifier.cs`)
+### Why the cutoff moves (`Models/ImplantMaterialClassifier.cs`)
 
-1. **Global:** avg(P80, P90) > **11,000 HU** → SS, otherwise Ti. Needs no metadata. In the
-   phantom data this leaves ~17% margin on the SS side and ~14% on the Ti side.
-   (`ImplantMaterialClassifier.DefaultGlobalCutoffHu`.)
-2. **Matched lookup:** avg(P70, P80, P90) is compared with the phantom values for both metals,
-   trilinearly interpolated at the structure's diameter, pixel size and threshold
-   (`Models/TrilinearInterpolator.cs`). The decision boundary is the geometric mean
-   √(SS × Ti) of the two expected values, i.e. the midpoint on a ratio scale - SS sits at
-   roughly twice Ti, so an absolute-HU midpoint would give Ti a much narrower band. The
-   reported margin is normalised: 1 = lands exactly on the expected value, 0 = on the boundary.
+Partial-volume averaging still pulls *both* metals' upper percentiles down for thin rods and
+coarse pixels - at 4 mm and 1.367 mm pixels the boundary between the metals sits near
+9,000 HU, at 6 mm and 0.624 mm near 13,900 HU. A single fixed cutoff (11,000 HU) does separate
+every phantom rod, but with only ~14% to spare in the worst case. Moving the cutoff with the
+implant diameter and CT pixel size roughly doubles that (worst case ~24%).
 
-**Decision:** the material is reported only when both classifiers agree; otherwise the result
-is **Indeterminate**. Even when they agree, the result is flagged for review if:
+For each phantom cell (diameter × pixel size), the cutoff is the geometric mean
+√(lowest SS × highest Ti) of avg(P80, P90) across the three contouring thresholds - the
+midpoint on a ratio scale, since SS sits at roughly twice Ti, so an absolute-HU midpoint would
+give Ti a much narrower band. Pooling the thresholds means the user doesn't have to enter one:
+for most rods the threshold moves avg(P80, P90) by under 1%, though for the thinnest (4 mm) it
+can move it by up to 25%, and taking the lowest SS and highest Ti across thresholds already
+covers that spread. Between grid points the cutoff is interpolated
+bilinearly on a log scale (`Models/BilinearInterpolator.cs`); outside the calibrated range
+(4-16 mm, 0.624-1.367 mm) the nearest edge value is used and the result is flagged.
 
-- the diameter, pixel size or threshold is outside the calibrated range (4-16 mm,
-  0.624-1.367 mm, 1000-2000 HU) - values are clamped to the nearest edge, not extrapolated;
-- the structure has fewer than **100 voxels** (`LowVoxelCountWarning`).
+### The decision
 
-The two classifiers share P80 and P90, so their agreement is not fully independent - it mainly
-guards against the matched lookup and the global cutoff failing in different ways (wrong
-metadata entered, an unusual geometry).
+avg(P80, P90) above the cutoff → **stainless steel**, at or below → **titanium**. The card is:
+
+- **Red, "Unable to determine"** if avg(P80, P90) is more than **15%** below the lowest
+  titanium value, or more than 15% above the highest stainless steel value, seen in the phantom
+  at that diameter and pixel size (`OutsideRangeTolerance`). This catches contours that include
+  non-metal, and denser metals such as cobalt-chrome. The 15% tolerance is a judgement call,
+  not derived from data - tighten or loosen it once clinical cases are available.
+- **Amber, material reported but flagged**, if any of:
+  - avg(P80, P90) is within **±10%** of the cutoff (`GreyZoneFraction`) - the nearer material
+    is still reported;
+  - the structure has fewer than **100 voxels** (`LowVoxelCountWarning`);
+  - the diameter or pixel size is outside the calibrated range.
+- **Green** otherwise.
+
+The detailed breakdown shows the measured percentiles, the cutoff, the signed margin, the grey
+zone and the reportable range for the case.
 
 ### Percentile definition
 
@@ -350,19 +366,25 @@ slices). To re-characterise, replace the CSV (same columns; structure names
 python calibration/generate_reference_data.py
 ```
 
-The script refuses an incomplete grid, since the trilinear lookup needs every
-diameter × pixel size × threshold combination for both metals.
+The script refuses an incomplete grid (the bilinear lookup needs every diameter × pixel size
+cell, for both metals) and any cell where the two metals overlap.
 
 ### Validation and limits
 
-Checked against the phantom CSV with a Python port of the classifier:
+Checked against the phantom CSV (worst-case margin is the distance of the closest rod from
+its cutoff, as a percentage of the cutoff):
 
-- All 168 phantom structures are classified correctly, with both classifiers agreeing.
-- Rebuilding the lookup with one **pixel size** left out and classifying the held-out cases:
-  no errors (worst normalised margin 0.46).
-- Leaving one **diameter** out: no errors for 6-16 mm (worst margin 0.70). Holding out 4 mm
-  gives one marginal error (−0.04), because the lookup then has to clamp 4 mm to the 6 mm
-  values - this is why out-of-range diameters are flagged.
+| Test | Errors | Worst margin |
+|---|---|---|
+| All 168 rods, moving cutoff | 0 | 24.4% |
+| All 168 rods, fixed 11,000 HU cutoff (for comparison) | 0 | 13.6% |
+| Leave one **pixel size** out, classify the held-out rods | 0 | 22-28% |
+| Leave one **diameter** out, 6-16 mm | 0 | 20-30% |
+| Leave 4 mm out (lookup clamps to 6 mm) | 0 | 0.6% |
+
+Interpolating between calibrated diameters and pixel sizes holds up well. Going past the
+edge of the table does not - with 4 mm held out, the 4 mm rods only just landed on the right
+side - which is why out-of-range diameters and pixel sizes are flagged.
 
 Before clinical use, bear in mind:
 
@@ -375,14 +397,15 @@ Before clinical use, bear in mind:
   may be oblique, with more streak and beam-hardening variation along their length. The first
   clinical cases with known material should be used to confirm the upper percentiles behave
   as they do in the phantom.
-- **Two materials only.** Cobalt-chrome, tantalum, etc. are not characterised; a third metal
-  could be confidently misclassified as one of these two.
+- **Two materials only.** Cobalt-chrome, tantalum, etc. are not characterised. The red
+  "outside both ranges" rule catches a metal well above stainless steel, but one that lands
+  within the range could be confidently misclassified as one of these two.
 
 ## Running without Eclipse
 
 `Views/MainWindow.xaml.cs` constructs `new StaEsapiPatientService()` in its constructor. Swap
 that for `new FakeEsapiPatientService()` to click through the whole flow (patient → structure
-set → structure → calculate) with canned data (enter diameter 10 and threshold 1500 - the
-canned percentiles are the phantom's 10 mm Ti rod at 1.073 mm pixels) while setting up ESAPI access or demoing the
+set → structure → calculate) with canned data (enter diameter 10 - the canned percentiles
+are a 10 mm Ti rod at 1.073 mm pixels) while setting up ESAPI access or demoing the
 tool. `FakeEsapiPatientService` has no real ESAPI objects, so it doesn't need (and doesn't
 use) the dedicated STA thread.
