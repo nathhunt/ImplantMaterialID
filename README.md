@@ -13,13 +13,12 @@ A stand-alone ESAPI WPF application (MVVM) that:
 
 ## What it looks like
 
-The answer is shown as a colour-coded card: **green** for a clear result, **amber** when a
-material is reported but something was flagged (the reasons are shown on the card), and
-**red** when the HU is outside the range of both metals and no material is reported.
+The answer is always stainless steel or titanium, shown on a colour-coded card: **green** for
+a clear result, and **amber** when something was flagged (the reasons are shown on the card).
 
-| Clear result | Result flagged | Outside both ranges |
+| Clear result | Flagged: small contour | Flagged: outside both metals' range |
 |---|---|---|
-| ![Titanium, clear result](docs/images/ui_result_titanium.png) | ![Stainless steel result flagged for a small contour](docs/images/ui_result_flagged.png) | ![Unable to determine, HU outside the range of either metal](docs/images/ui_result_outside.png) |
+| ![Titanium, clear result](docs/images/ui_result_titanium.png) | ![Stainless steel result flagged for a small contour](docs/images/ui_result_flagged.png) | ![Stainless steel result flagged as above the range seen for stainless steel](docs/images/ui_result_outside.png) |
 
 The numbers behind the result are in the collapsible **Detailed breakdown**:
 
@@ -28,7 +27,7 @@ The numbers behind the result are in the collapsible **Detailed breakdown**:
 These are renderings of the window layout, not screenshots taken on Windows, so fonts and
 control styling differ slightly from the real app. The green and amber examples use rows from
 the phantom data (10 mm Ti at 1.073 mm pixels; 4 mm SS at 1.367 mm pixels, a 64-voxel
-contour). The red example uses made-up percentiles, since no phantom rod falls outside the
+contour). The third example uses made-up percentiles, since no phantom rod falls outside the
 range. The images are rendered by `docs/render_ui_images.py` (needs Chromium and Pillow); re-run it after
 changing the window.
 
@@ -116,7 +115,7 @@ unit tests below.
   `calibration/Combined_HU_percentiles.csv` cell for cell, so a CSV change without re-running
   the generator fails the tests.
 - `ImplantMaterialClassifier` - **every one of the 168 phantom rods is classified correctly**,
-  at least 20% from its cutoff, plus the cutoff interpolation, grey zone, outside-range rule and
+  at least 20% from its cutoff, plus the cutoff interpolation, grey zone, outside-range flag and
   each warning.
 - `MaterialClassificationResult` and `LaunchArguments` (command-line parsing).
 
@@ -327,22 +326,20 @@ bilinearly on a log scale (`Models/BilinearInterpolator.cs`); outside the calibr
 
 ### The decision
 
-avg(P80, P90) above the cutoff → **stainless steel**, at or below → **titanium**. The card is:
+avg(P80, P90) above the cutoff → **stainless steel**, at or below → **titanium**. A material
+is always reported. The card is **amber** (flagged, with the reasons listed) if any of:
 
-- **Red, "Unable to determine"** if avg(P80, P90) is more than **15%** below the lowest
-  titanium value, or more than 15% above the highest stainless steel value, seen in the phantom
-  at that diameter and pixel size (`OutsideRangeTolerance`). This catches contours that include
-  non-metal, and denser metals such as cobalt-chrome. The 15% tolerance is a judgement call,
-  not derived from data - tighten or loosen it once clinical cases are available.
-- **Amber, material reported but flagged**, if any of:
-  - avg(P80, P90) is within **±10%** of the cutoff (`GreyZoneFraction`) - the nearer material
-    is still reported;
-  - the structure has fewer than **100 voxels** (`LowVoxelCountWarning`);
-  - the diameter or pixel size is outside the calibrated range.
-- **Green** otherwise.
+- avg(P80, P90) is within **±10%** of the cutoff (`GreyZoneFraction`);
+- avg(P80, P90) is more than **15%** below the lowest titanium value, or more than 15% above
+  the highest stainless steel value, seen in the phantom at that diameter and pixel size
+  (`OutsideRangeTolerance`). This points to a contour that includes non-metal, or a denser
+  metal such as cobalt-chrome. The 15% is a judgement call, not derived from data - tighten
+  or loosen it once clinical cases are available;
+- the structure has fewer than **100 voxels** (`LowVoxelCountWarning`);
+- the diameter or pixel size is outside the calibrated range.
 
-The detailed breakdown shows the measured percentiles, the cutoff, the signed margin, the grey
-zone and the reportable range for the case.
+Otherwise it is **green**. The detailed breakdown shows the measured percentiles, the cutoff,
+the signed margin, the grey zone and the limits beyond which the outside-range flag is raised.
 
 ### Percentile definition
 
@@ -397,9 +394,9 @@ Before clinical use, bear in mind:
   may be oblique, with more streak and beam-hardening variation along their length. The first
   clinical cases with known material should be used to confirm the upper percentiles behave
   as they do in the phantom.
-- **Two materials only.** Cobalt-chrome, tantalum, etc. are not characterised. The red
-  "outside both ranges" rule catches a metal well above stainless steel, but one that lands
-  within the range could be confidently misclassified as one of these two.
+- **Two materials only.** Cobalt-chrome, tantalum, etc. are not characterised. The tool
+  always answers stainless steel or titanium; a metal well above stainless steel is flagged,
+  but one that lands within the range could be confidently misclassified as one of these two.
 
 ## Running without Eclipse
 

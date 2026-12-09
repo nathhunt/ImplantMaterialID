@@ -69,11 +69,6 @@
                     <Setter Property="BorderBrush" Value="#F9A825"/>
                     <Setter Property="BorderThickness" Value="6,0,0,0"/>
                 </DataTrigger>
-                <DataTrigger Binding="{Binding Result.Confidence}" Value="Inconclusive">
-                    <Setter Property="Background" Value="#FDECEA"/>
-                    <Setter Property="BorderBrush" Value="#C62828"/>
-                    <Setter Property="BorderThickness" Value="6,0,0,0"/>
-                </DataTrigger>
             </Style.Triggers>
         </Style>
     </Window.Resources>
@@ -269,7 +264,7 @@
                                         <Run Text=" HU"/>
                                     </TextBlock>
 
-                                    <TextBlock Grid.Row="5" Grid.Column="0" Style="{StaticResource DetailLabel}" Text="Reportable range"/>
+                                    <TextBlock Grid.Row="5" Grid.Column="0" Style="{StaticResource DetailLabel}" Text="Flagged outside"/>
                                     <TextBlock Grid.Row="5" Grid.Column="1" Style="{StaticResource DetailValue}">
                                         <Run Text="{Binding Result.OutsideRangeLowerHu, Mode=OneWay, StringFormat={}{0:0}}"/>
                                         <Run Text=" - "/>

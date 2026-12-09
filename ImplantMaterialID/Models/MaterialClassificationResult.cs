@@ -5,8 +5,7 @@ namespace ImplantMaterialID.Models
     public enum LikelyMaterial
     {
         StainlessSteel,
-        Titanium,
-        Indeterminate
+        Titanium
     }
 
     public enum ResultConfidence
@@ -14,11 +13,9 @@ namespace ImplantMaterialID.Models
         /// <summary>Clear of the cutoff and nothing was flagged.</summary>
         High,
 
-        /// <summary>A material is reported, but something was flagged (grey zone, small structure, out of range).</summary>
-        ReviewRecommended,
-
-        /// <summary>Outside the range of both metals - no material is reported.</summary>
-        Inconclusive
+        /// <summary>A material is reported, but something was flagged (grey zone, outside the range seen for
+        /// either metal, small structure, or diameter / pixel size outside the calibrated range).</summary>
+        ReviewRecommended
     }
 
     /// <summary>
@@ -56,7 +53,7 @@ namespace ImplantMaterialID.Models
         public double HighestStainlessSteelHu { get; set; }
 
         /// <summary>
-        /// The limits beyond which the value is treated as outside both metals' ranges (the range
+        /// The limits beyond which the result is flagged as outside both metals' ranges (the range
         /// above, widened by <see cref="ImplantMaterialClassifier.OutsideRangeTolerance"/>).
         /// </summary>
         public double OutsideRangeLowerHu { get; set; }
@@ -65,7 +62,7 @@ namespace ImplantMaterialID.Models
 
         // --- Decision ------------------------------------------------------------
 
-        /// <summary>The material on this side of the cutoff, or Indeterminate if outside both metals' ranges.</summary>
+        /// <summary>The material on the measured side of the cutoff.</summary>
         public LikelyMaterial Material { get; set; }
 
         /// <summary>Reasons the result was flagged, shown on the result card.</summary>
@@ -76,57 +73,25 @@ namespace ImplantMaterialID.Models
         // --- Plain-language presentation ------------------------------------------
 
         public ResultConfidence Confidence =>
-            Material == LikelyMaterial.Indeterminate ? ResultConfidence.Inconclusive
-            : Warnings.Count > 0 ? ResultConfidence.ReviewRecommended
-            : ResultConfidence.High;
+            Warnings.Count > 0 ? ResultConfidence.ReviewRecommended : ResultConfidence.High;
 
-        /// <summary>The one-line answer, e.g. "Titanium" or "Unable to determine".</summary>
-        public string Headline =>
-            Material == LikelyMaterial.Indeterminate ? "Unable to determine" : Display(Material);
+        /// <summary>The one-line answer, e.g. "Titanium".</summary>
+        public string Headline => Display(Material);
 
-        public string ConfidenceLabel
-        {
-            get
-            {
-                switch (Confidence)
-                {
-                    case ResultConfidence.High: return "Clear result";
-                    case ResultConfidence.ReviewRecommended: return "Result flagged";
-                    default: return "Outside the range of either metal";
-                }
-            }
-        }
+        public string ConfidenceLabel =>
+            Confidence == ResultConfidence.High ? "Clear result" : "Result flagged";
 
-        public string Explanation
-        {
-            get
-            {
-                switch (Confidence)
-                {
-                    case ResultConfidence.High:
-                        return $"The implant's HU is clearly on the {Display(Material).ToLowerInvariant()} side of the " +
-                               "boundary for this diameter and pixel size.";
-                    case ResultConfidence.ReviewRecommended:
-                        return $"The implant's HU points to {Display(Material).ToLowerInvariant()}, but the result is less " +
-                               "certain than usual.";
-                    default:
-                        return "The implant's HU is outside the range measured for both stainless steel and titanium, " +
-                               "so no material can be reported.";
-                }
-            }
-        }
+        public string Explanation =>
+            Confidence == ResultConfidence.High
+                ? $"The implant's HU is clearly on the {Display(Material).ToLowerInvariant()} side of the " +
+                  "boundary for this diameter and pixel size."
+                : $"The implant's HU points to {Display(Material).ToLowerInvariant()}, but the result is less " +
+                  "certain than usual.";
 
-        /// <summary>The material on the measured side of the cutoff, even when the result is outside both ranges.</summary>
+        /// <summary>The material on the measured side of the cutoff.</summary>
         public string SideOfCutoffText => Display(MetricHu > CutoffHu ? LikelyMaterial.StainlessSteel : LikelyMaterial.Titanium);
 
-        public static string Display(LikelyMaterial material)
-        {
-            switch (material)
-            {
-                case LikelyMaterial.StainlessSteel: return "Stainless steel";
-                case LikelyMaterial.Titanium: return "Titanium";
-                default: return "Indeterminate";
-            }
-        }
+        public static string Display(LikelyMaterial material) =>
+            material == LikelyMaterial.StainlessSteel ? "Stainless steel" : "Titanium";
     }
 }

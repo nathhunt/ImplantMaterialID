@@ -36,22 +36,9 @@ namespace ImplantMaterialID.Tests
             Assert.Contains("points to stainless steel", r.Explanation);
         }
 
-        [Fact]
-        public void Indeterminate_IsInconclusiveRegardlessOfWarnings()
-        {
-            foreach (var r in new[] { Make(LikelyMaterial.Indeterminate), Make(LikelyMaterial.Indeterminate, "outside range") })
-            {
-                Assert.Equal(ResultConfidence.Inconclusive, r.Confidence);
-                Assert.Equal("Unable to determine", r.Headline);
-                Assert.Equal("Outside the range of either metal", r.ConfidenceLabel);
-                Assert.Contains("outside the range measured for both", r.Explanation);
-            }
-        }
-
         [Theory]
         [InlineData(LikelyMaterial.StainlessSteel, "Stainless steel")]
         [InlineData(LikelyMaterial.Titanium, "Titanium")]
-        [InlineData(LikelyMaterial.Indeterminate, "Indeterminate")]
         public void Display_GivesPlainLanguageName(LikelyMaterial material, string expected)
         {
             Assert.Equal(expected, MaterialClassificationResult.Display(material));
