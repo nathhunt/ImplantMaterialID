@@ -6,8 +6,7 @@ namespace ImplantMaterialID.Models
     /// </summary>
     public class StructureStatistics
     {
-        /// <summary>70th/80th/90th percentile HU of the voxels inside the structure (see <see cref="Percentile.Linear"/>).</summary>
-        public double P70Hu { get; set; }
+        /// <summary>80th/90th percentile HU of the voxels inside the structure (see <see cref="Percentile.Linear"/>).</summary>
         public double P80Hu { get; set; }
         public double P90Hu { get; set; }
 

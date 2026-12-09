@@ -17,7 +17,7 @@ namespace ImplantMaterialID.ViewModels
             _esapiService = esapiService ?? throw new ArgumentNullException(nameof(esapiService));
 
             LoadPatientCommand = new RelayCommand(async () => await LoadPatientAsync(), () => !IsBusy && !string.IsNullOrWhiteSpace(PatientId));
-            CalculateCommand = new RelayCommand(async () => await CalculateAsync(), () => !IsBusy && SelectedStructure != null && !string.IsNullOrWhiteSpace(DiameterMmText) && !string.IsNullOrWhiteSpace(ThresholdHuText));
+            CalculateCommand = new RelayCommand(async () => await CalculateAsync(), () => !IsBusy && SelectedStructure != null && !string.IsNullOrWhiteSpace(DiameterMmText));
         }
 
         // --- Patient / structure selection -------------------------------
@@ -71,15 +71,6 @@ namespace ImplantMaterialID.ViewModels
         {
             get => _diameterMmText;
             set { if (SetProperty(ref _diameterMmText, value)) CalculateCommand.RaiseCanExecuteChanged(); }
-        }
-
-        // --- User-entered HU threshold used to create the implant structure ---
-
-        private string _thresholdHuText;
-        public string ThresholdHuText
-        {
-            get => _thresholdHuText;
-            set { if (SetProperty(ref _thresholdHuText, value)) CalculateCommand.RaiseCanExecuteChanged(); }
         }
 
         // --- Calculation outputs ------------------------------------------
@@ -247,12 +238,6 @@ namespace ImplantMaterialID.ViewModels
                 return;
             }
 
-            if (!double.TryParse(ThresholdHuText, NumberStyles.Float, CultureInfo.InvariantCulture, out double thresholdHu))
-            {
-                StatusMessage = "Enter the HU threshold used to create the implant structure (e.g. 1500).";
-                return;
-            }
-
             IsBusy = true;
             StatusMessage = "Calculating HU percentiles (this can take a few seconds)...";
             ResetCalculationOutputs();
@@ -267,7 +252,7 @@ namespace ImplantMaterialID.ViewModels
                 Statistics = stats;
 
                 Result = ImplantMaterialClassifier.Classify(
-                    stats.P70Hu, stats.P80Hu, stats.P90Hu, stats.VoxelCount, diameterMm, stats.PixelSizeMm, thresholdHu);
+                    stats.P80Hu, stats.P90Hu, stats.VoxelCount, diameterMm, stats.PixelSizeMm);
 
                 StatusMessage = Math.Abs(stats.PixelSizeXMm - stats.PixelSizeYMm) > 0.001
                     ? $"Done. Note: pixels are non-square (X={stats.PixelSizeXMm:0.###} mm, Y={stats.PixelSizeYMm:0.###} mm) - averaged for lookup."

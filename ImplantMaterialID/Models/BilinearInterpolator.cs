@@ -3,7 +3,7 @@ using System;
 namespace ImplantMaterialID.Models
 {
     /// <summary>
-    /// Result of interpolating a single 3-D table at one (x, y, z) query point.
+    /// Result of interpolating a single 2-D table at one (x, y) query point.
     /// </summary>
     public struct InterpolationResult
     {
@@ -14,48 +14,37 @@ namespace ImplantMaterialID.Models
 
         /// <summary>True if y fell outside the table's range and was clamped to the nearest edge.</summary>
         public bool YClamped;
-
-        /// <summary>True if z fell outside the table's range and was clamped to the nearest edge.</summary>
-        public bool ZClamped;
     }
 
     /// <summary>
-    /// Trilinear interpolation over an irregularly-spaced-but-monotonic 3-D grid, implemented as
-    /// a weighted sum of the 8 surrounding grid points, so an exact hit on a grid point
+    /// Bilinear interpolation over an irregularly-spaced-but-monotonic 2-D grid, implemented as
+    /// a weighted sum of the 4 surrounding grid points, so an exact hit on a grid point
     /// reproduces the table value exactly. Query points outside the table are clamped to the
     /// nearest edge rather than extrapolated, since linear extrapolation of a CT-number-vs-size
     /// curve is not reliable outside the characterised range.
     /// </summary>
-    public static class TrilinearInterpolator
+    public static class BilinearInterpolator
     {
         /// <param name="xValues">Ascending grid coordinates for dimension 0, e.g. diameters.</param>
         /// <param name="yValues">Ascending grid coordinates for dimension 1, e.g. pixel sizes.</param>
-        /// <param name="zValues">Ascending grid coordinates for dimension 2, e.g. thresholds.</param>
-        /// <param name="grid">grid[i, j, k] = table value at (xValues[i], yValues[j], zValues[k]).</param>
-        public static InterpolationResult Interpolate(
-            double[] xValues, double[] yValues, double[] zValues, double[,,] grid,
-            double x, double y, double z)
+        /// <param name="grid">grid[i, j] = table value at (xValues[i], yValues[j]).</param>
+        public static InterpolationResult Interpolate(double[] xValues, double[] yValues, double[,] grid, double x, double y)
         {
-            if (xValues == null || yValues == null || zValues == null || grid == null)
+            if (xValues == null || yValues == null || grid == null)
                 throw new ArgumentNullException("Reference table arrays must not be null.");
-            if (grid.GetLength(0) != xValues.Length || grid.GetLength(1) != yValues.Length || grid.GetLength(2) != zValues.Length)
+            if (grid.GetLength(0) != xValues.Length || grid.GetLength(1) != yValues.Length)
                 throw new ArgumentException("Grid dimensions do not match the supplied axis arrays.");
 
             var (xi0, xi1, xt, xClamped) = FindBracket(xValues, x);
             var (yi0, yi1, yt, yClamped) = FindBracket(yValues, y);
-            var (zi0, zi1, zt, zClamped) = FindBracket(zValues, z);
 
             double value =
-                (1 - xt) * (1 - yt) * (1 - zt) * grid[xi0, yi0, zi0] +
-                xt * (1 - yt) * (1 - zt) * grid[xi1, yi0, zi0] +
-                (1 - xt) * yt * (1 - zt) * grid[xi0, yi1, zi0] +
-                xt * yt * (1 - zt) * grid[xi1, yi1, zi0] +
-                (1 - xt) * (1 - yt) * zt * grid[xi0, yi0, zi1] +
-                xt * (1 - yt) * zt * grid[xi1, yi0, zi1] +
-                (1 - xt) * yt * zt * grid[xi0, yi1, zi1] +
-                xt * yt * zt * grid[xi1, yi1, zi1];
+                (1 - xt) * (1 - yt) * grid[xi0, yi0] +
+                xt * (1 - yt) * grid[xi1, yi0] +
+                (1 - xt) * yt * grid[xi0, yi1] +
+                xt * yt * grid[xi1, yi1];
 
-            return new InterpolationResult { Value = value, XClamped = xClamped, YClamped = yClamped, ZClamped = zClamped };
+            return new InterpolationResult { Value = value, XClamped = xClamped, YClamped = yClamped };
         }
 
         /// <summary>

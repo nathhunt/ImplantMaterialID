@@ -11,68 +11,62 @@ namespace ImplantMaterialID.Models
 
     public enum ResultConfidence
     {
-        /// <summary>Both checks agree and nothing was flagged.</summary>
+        /// <summary>Clear of the cutoff and nothing was flagged.</summary>
         High,
 
-        /// <summary>Both checks agree, but something was flagged (out of range, small structure).</summary>
+        /// <summary>A material is reported, but something was flagged (grey zone, small structure, out of range).</summary>
         ReviewRecommended,
 
-        /// <summary>The two checks disagree - no material is reported.</summary>
+        /// <summary>Outside the range of both metals - no material is reported.</summary>
         Inconclusive
     }
 
     /// <summary>
-    /// Full output of the dual percentile classifier: a global cutoff on avg(P80, P90), and a
-    /// lookup of avg(P70, P80, P90) matched on diameter, pixel size and threshold.
+    /// Output of the classifier: avg(P80, P90) compared with a cutoff that moves with the implant
+    /// diameter and CT pixel size.
     /// </summary>
     public class MaterialClassificationResult
     {
         // --- Inputs ----------------------------------------------------------
 
-        public double P70Hu { get; set; }
         public double P80Hu { get; set; }
         public double P90Hu { get; set; }
         public long VoxelCount { get; set; }
         public double DiameterMm { get; set; }
         public double PixelSizeMm { get; set; }
-        public double ThresholdHu { get; set; }
 
-        // --- Classifier 1: global cutoff ---------------------------------------
+        // --- Measurement against the cutoff ---------------------------------------
 
         /// <summary>avg(P80, P90) of the measured structure.</summary>
-        public double GlobalMetricHu { get; set; }
-        public double GlobalCutoffHu { get; set; }
-        public LikelyMaterial GlobalVerdict { get; set; }
+        public double MetricHu { get; set; }
 
-        /// <summary>How far the metric sits from the cutoff, as a percentage of the cutoff.</summary>
-        public double GlobalMarginPercent { get; set; }
+        /// <summary>Cutoff for this diameter and pixel size: stainless steel above it, titanium at or below.</summary>
+        public double CutoffHu { get; set; }
 
-        // --- Classifier 2: matched lookup --------------------------------------
+        /// <summary>Signed distance from the cutoff as a percentage of it: positive towards stainless steel.</summary>
+        public double MarginPercent { get; set; }
 
-        /// <summary>avg(P70, P80, P90) of the measured structure.</summary>
-        public double MatchedMetricHu { get; set; }
+        /// <summary>The grey zone around the cutoff, inside which the result is flagged.</summary>
+        public double GreyZoneLowerHu { get; set; }
+        public double GreyZoneUpperHu { get; set; }
+        public bool InGreyZone { get; set; }
 
-        /// <summary>Interpolated avg(P70, P80, P90) expected for each material at this diameter/pixel size/threshold.</summary>
-        public double ExpectedStainlessSteelHu { get; set; }
-        public double ExpectedTitaniumHu { get; set; }
-
-        /// <summary>Geometric mean of the two expected values - the boundary on a ratio scale.</summary>
-        public double MatchedCutoffHu { get; set; }
-        public LikelyMaterial MatchedVerdict { get; set; }
+        /// <summary>The range seen for either metal at this diameter and pixel size: lowest titanium to highest stainless steel.</summary>
+        public double LowestTitaniumHu { get; set; }
+        public double HighestStainlessSteelHu { get; set; }
 
         /// <summary>
-        /// Normalised log-ratio margin: 1 = measured value lands exactly on the chosen material's
-        /// expected value, 0 = on the decision boundary. Always non-negative here, since it is
-        /// measured towards whichever material was chosen.
+        /// The limits beyond which the value is treated as outside both metals' ranges (the range
+        /// above, widened by <see cref="ImplantMaterialClassifier.OutsideRangeTolerance"/>).
         /// </summary>
-        public double MatchedMargin { get; set; }
+        public double OutsideRangeLowerHu { get; set; }
+        public double OutsideRangeUpperHu { get; set; }
+        public bool OutsideBothRanges { get; set; }
 
-        // --- Combined decision ---------------------------------------------------
+        // --- Decision ------------------------------------------------------------
 
-        public bool ClassifiersAgree { get; set; }
-
-        /// <summary>The agreed material, or Indeterminate if the two classifiers disagree.</summary>
-        public LikelyMaterial FinalMaterial { get; set; }
+        /// <summary>The material on this side of the cutoff, or Indeterminate if outside both metals' ranges.</summary>
+        public LikelyMaterial Material { get; set; }
 
         /// <summary>Reasons the result was flagged, shown on the result card.</summary>
         public List<string> Warnings { get; } = new List<string>();
@@ -82,13 +76,13 @@ namespace ImplantMaterialID.Models
         // --- Plain-language presentation ------------------------------------------
 
         public ResultConfidence Confidence =>
-            !ClassifiersAgree ? ResultConfidence.Inconclusive
+            Material == LikelyMaterial.Indeterminate ? ResultConfidence.Inconclusive
             : Warnings.Count > 0 ? ResultConfidence.ReviewRecommended
             : ResultConfidence.High;
 
         /// <summary>The one-line answer, e.g. "Titanium" or "Unable to determine".</summary>
         public string Headline =>
-            FinalMaterial == LikelyMaterial.Indeterminate ? "Unable to determine" : Display(FinalMaterial);
+            Material == LikelyMaterial.Indeterminate ? "Unable to determine" : Display(Material);
 
         public string ConfidenceLabel
         {
@@ -96,9 +90,9 @@ namespace ImplantMaterialID.Models
             {
                 switch (Confidence)
                 {
-                    case ResultConfidence.High: return "Both checks agree";
-                    case ResultConfidence.ReviewRecommended: return "Both checks agree - result flagged";
-                    default: return "The two checks disagree";
+                    case ResultConfidence.High: return "Clear result";
+                    case ResultConfidence.ReviewRecommended: return "Result flagged";
+                    default: return "Outside the range of either metal";
                 }
             }
         }
@@ -110,19 +104,20 @@ namespace ImplantMaterialID.Models
                 switch (Confidence)
                 {
                     case ResultConfidence.High:
-                        return $"The implant's HU matches {Display(FinalMaterial).ToLowerInvariant()}, " +
-                               "and both independent checks give the same answer.";
+                        return $"The implant's HU is clearly on the {Display(Material).ToLowerInvariant()} side of the " +
+                               "boundary for this diameter and pixel size.";
                     case ResultConfidence.ReviewRecommended:
-                        return $"Both checks point to {Display(FinalMaterial).ToLowerInvariant()}, but the result is less " +
+                        return $"The implant's HU points to {Display(Material).ToLowerInvariant()}, but the result is less " +
                                "certain than usual.";
                     default:
-                        return "The two checks gave different answers, so no material can be reported.";
+                        return "The implant's HU is outside the range measured for both stainless steel and titanium, " +
+                               "so no material can be reported.";
                 }
             }
         }
 
-        public string GlobalVerdictText => Display(GlobalVerdict);
-        public string MatchedVerdictText => Display(MatchedVerdict);
+        /// <summary>The material on the measured side of the cutoff, even when the result is outside both ranges.</summary>
+        public string SideOfCutoffText => Display(MetricHu > CutoffHu ? LikelyMaterial.StainlessSteel : LikelyMaterial.Titanium);
 
         public static string Display(LikelyMaterial material)
         {
