@@ -197,54 +197,60 @@ namespace ImplantMaterialID.Tests
         }
 
         [Fact]
-        public void FarBelowTitanium_IsUnableToDetermine()
+        public void FarBelowTitanium_IsTitaniumButFlagged()
         {
             var r = AtGridPoint(LowestTi * 0.85 - 1);
 
             Assert.True(r.OutsideBothRanges);
-            Assert.Equal(LikelyMaterial.Indeterminate, r.Material);
-            Assert.Equal(ResultConfidence.Inconclusive, r.Confidence);
-            Assert.Equal("Unable to determine", r.Headline);
-            Assert.Contains(r.Warnings, w => w.Contains("well below the lowest value measured for titanium"));
-            Assert.Equal("Titanium", r.SideOfCutoffText);
+            Assert.Equal(LikelyMaterial.Titanium, r.Material);
+            Assert.Equal(ResultConfidence.ReviewRecommended, r.Confidence);
+            Assert.Equal("Titanium", r.Headline);
+            Assert.Single(r.Warnings);
+            Assert.Contains("well below the lowest value measured for titanium", r.Warnings[0]);
         }
 
         [Fact]
-        public void FarAboveStainlessSteel_IsUnableToDetermine()
+        public void FarAboveStainlessSteel_IsStainlessSteelButFlagged()
         {
             var r = AtGridPoint(HighestSs * 1.15 + 1);
 
             Assert.True(r.OutsideBothRanges);
-            Assert.Equal(LikelyMaterial.Indeterminate, r.Material);
-            Assert.Equal(ResultConfidence.Inconclusive, r.Confidence);
-            Assert.Contains(r.Warnings, w => w.Contains("well above the highest value measured for stainless steel"));
+            Assert.Equal(LikelyMaterial.StainlessSteel, r.Material);
+            Assert.Equal(ResultConfidence.ReviewRecommended, r.Confidence);
+            Assert.Equal("Stainless steel", r.Headline);
+            Assert.Single(r.Warnings);
+            Assert.Contains("well above the highest value measured for stainless steel", r.Warnings[0]);
         }
 
         [Theory]
         [InlineData(0.86, LikelyMaterial.Titanium)]   // fraction of lowest Ti
-        public void SlightlyBelowLowestTitanium_IsStillTitanium(double fractionOfLowestTi, LikelyMaterial expected)
+        public void SlightlyBelowLowestTitanium_IsNotFlagged(double fractionOfLowestTi, LikelyMaterial expected)
         {
             var r = AtGridPoint(LowestTi * fractionOfLowestTi);
 
             Assert.False(r.OutsideBothRanges);
             Assert.Equal(expected, r.Material);
+            Assert.Empty(r.Warnings);
         }
 
         [Fact]
-        public void SlightlyAboveHighestStainlessSteel_IsStillStainlessSteel()
+        public void SlightlyAboveHighestStainlessSteel_IsNotFlagged()
         {
             var r = AtGridPoint(HighestSs * 1.14);
 
             Assert.False(r.OutsideBothRanges);
             Assert.Equal(LikelyMaterial.StainlessSteel, r.Material);
+            Assert.Empty(r.Warnings);
         }
 
         [Fact]
-        public void NonPositiveMetric_IsUnableToDetermineWithoutNaN()
+        public void NonPositiveMetric_IsFlaggedTitaniumWithoutNaN()
         {
             var r = AtGridPoint(-500);
 
-            Assert.Equal(LikelyMaterial.Indeterminate, r.Material);
+            Assert.Equal(LikelyMaterial.Titanium, r.Material);
+            Assert.True(r.OutsideBothRanges);
+            Assert.Equal(ResultConfidence.ReviewRecommended, r.Confidence);
             Assert.False(double.IsNaN(r.MarginPercent));
         }
 

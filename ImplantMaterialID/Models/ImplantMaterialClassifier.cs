@@ -23,8 +23,8 @@ namespace ImplantMaterialID.Models
 
         /// <summary>
         /// Beyond this fraction below the lowest titanium value, or above the highest stainless steel
-        /// value, seen in the phantom at this diameter and pixel size, the value is treated as outside
-        /// both metals' ranges and no material is reported.
+        /// value, seen in the phantom at this diameter and pixel size, the result is flagged as outside
+        /// both metals' ranges. The material on that side of the cutoff is still reported.
         /// </summary>
         public const double OutsideRangeTolerance = 0.15;
 
@@ -73,10 +73,7 @@ namespace ImplantMaterialID.Models
             result.OutsideRangeUpperHu = result.HighestStainlessSteelHu * (1.0 + OutsideRangeTolerance);
             result.OutsideBothRanges = result.MetricHu < result.OutsideRangeLowerHu || result.MetricHu > result.OutsideRangeUpperHu;
 
-            if (result.OutsideBothRanges)
-                result.Material = LikelyMaterial.Indeterminate;
-            else
-                result.Material = result.MetricHu > cutoffHu ? LikelyMaterial.StainlessSteel : LikelyMaterial.Titanium;
+            result.Material = result.MetricHu > cutoffHu ? LikelyMaterial.StainlessSteel : LikelyMaterial.Titanium;
 
             if (result.MetricHu < result.OutsideRangeLowerHu)
             {

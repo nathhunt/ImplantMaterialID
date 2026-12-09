@@ -88,7 +88,6 @@ def classify(p80, p90, voxels, d, px):
     lo_ti = _lookup(LOWEST_TI, d, px)[0]
     hi_ss = _lookup(HIGHEST_SS, d, px)[0]
     lower, upper = lo_ti * (1 - TOLERANCE), hi_ss * (1 + TOLERANCE)
-    outside = metric < lower or metric > upper
     in_grey = cutoff * (1 - GREY) < metric < cutoff * (1 + GREY)
     side = "Stainless steel" if metric > cutoff else "Titanium"
     warnings = []
@@ -109,11 +108,7 @@ def classify(p80, p90, voxels, d, px):
     if dc or pc:
         raise ValueError("examples should be within the calibrated range")
 
-    if outside:
-        level, headline, label = "red", "Unable to determine", "Outside the range of either metal"
-        explanation = ("The implant's HU is outside the range measured for both stainless steel and titanium, "
-                       "so no material can be reported.")
-    elif warnings:
+    if warnings:
         level, headline, label = "amber", side, "Result flagged"
         explanation = f"The implant's HU points to {side.lower()}, but the result is less certain than usual."
     else:
@@ -149,7 +144,6 @@ h1 { font-size: 22px; margin: 6px 0 4px 0; }
 .card { border-radius: 4px; padding: 14px 18px; border-left: 6px solid; }
 .green { background: #E8F5E9; border-color: #2E7D32; }
 .amber { background: #FFF8E1; border-color: #F9A825; }
-.red { background: #FDECEA; border-color: #C62828; }
 .card .lm { color: #555; }
 .card .hl { font-size: 32px; font-weight: bold; margin: 2px 0; }
 .card .cl { font-weight: 600; margin-bottom: 6px; }
@@ -197,7 +191,7 @@ def render_html(case, expanded):
     <div class="k">Margin from cutoff</div><div>{r['margin']:+.1f}%</div>
     <div class="k">Grey zone (&plusmn;10%)</div><div>{r['cutoff'] * (1 - GREY):.0f} - {r['cutoff'] * (1 + GREY):.0f} HU</div>
     <div class="k">Range seen (Ti low - SS high)</div><div>{r['lo_ti']:.0f} - {r['hi_ss']:.0f} HU</div>
-    <div class="k">Reportable range</div><div>{r['lower']:.0f} - {r['upper']:.0f} <span class="muted">HU (range seen &plusmn;15%)</span></div>
+    <div class="k">Flagged outside</div><div>{r['lower']:.0f} - {r['upper']:.0f} <span class="muted">HU (range seen &plusmn;15%)</span></div>
   </div>
   <div class="dhint">The cutoff is interpolated from phantom scans on this site's CT at 4-16 mm and 0.62-1.37 mm pixel size; see the README for the method and its limits.</div>
 </div>"""
@@ -234,7 +228,7 @@ def render_html(case, expanded):
 TITANIUM = dict(p80=8402, p90=8650, voxels=296, diameter=10, pixel=1.073, fov=549)
 # Amber: phantom 4 mm SS at 1.367 mm pixels (1000 HU contour) - a 64-voxel structure.
 FLAGGED = dict(p80=11916.6, p90=14235.9, voxels=64, diameter=4, pixel=1.367, fov=700)
-# Red: made-up values well above stainless steel, e.g. a denser metal.
+# Amber: made-up values well above stainless steel, e.g. a denser metal.
 OUTSIDE = dict(p80=23500, p90=25500, voxels=2400, diameter=10, pixel=0.779, fov=399)
 
 IMAGES = [
